@@ -1,0 +1,7 @@
+# Render Blueprint: one free Docker web service. The whole 5-node cluster runs inside it; no database needed.
+services:
+  - type: web
+    name: raft-exchange
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
