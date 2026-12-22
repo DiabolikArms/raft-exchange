@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>raft-exchange · live demo</title>
+  <style>
+    :root {
+      --bg: #0f1012; --card: #1a1b1e; --line: #2e3035; --text: #e8e8ea; --muted: #9a9ca3;
+      --leader: #ffcf5c; --follower: #6aa9ff; --candidate: #c08bff; --down: #ff6b6b; --ok: #4ec98b;
+      --bid: #4ec98b; --ask: #ff6b6b; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    main { max-width: 1180px; margin: 0 auto; padding: 26px 18px 60px; }
+    h1 { margin: 0; font-size: 24px; }
+    h2 { margin: 0 0 10px; font-size: 15px; }
+    p { margin: 4px 0 10px; color: var(--muted); }
+    a { color: var(--leader); }
+    .pill { font: 12px var(--mono); padding: 1px 8px; border-radius: 99px; background: #2a2b30; margin-left: 6px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+    .grid { display: grid; gap: 14px; margin-top: 14px; }
+    .two { grid-template-columns: 1.35fr 1fr; }
+    @media (max-width: 900px) { .two { grid-template-columns: 1fr; } }
+    .nodes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+    @media (max-width: 700px) { .nodes { grid-template-columns: repeat(2, 1fr); } }
+    .node { border: 2px solid var(--line); border-radius: 12px; padding: 10px; background: #141518; transition: border-color .2s; }
+    .node.LEADER { border-color: var(--leader); box-shadow: 0 0 18px rgba(255, 207, 92, .18); }
+    .node.FOLLOWER { border-color: #2e4a72; }
+    .node.CANDIDATE { border-color: var(--candidate); }
+    .node.DOWN { border-color: var(--down); opacity: .55; }
+    .node .name { font-weight: 700; }
+    .role { font: 11px var(--mono); padding: 1px 6px; border-radius: 6px; float: right; }
+    .role.LEADER { background: var(--leader); color: #111; }
+    .role.FOLLOWER { background: #20324d; color: var(--follower); }
+    .role.CANDIDATE { background: #33234a; color: var(--candidate); }
+    .role.DOWN, .role.ISOLATED { background: #4a1f1f; color: var(--down); }
+    .stat { font: 12px var(--mono); color: var(--muted); margin-top: 4px; }
+    .stat b { color: var(--text); font-weight: 600; }
+    button { background: #2a2b30; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 12.5px; cursor: pointer; margin: 6px 4px 0 0; }
+    button:hover { border-color: var(--muted); }
+    button.primary { background: var(--leader); color: #111; border: 0; font-weight: 700; }
+    button.danger { background: #4a1f1f; color: #ffb3b3; border-color: #6e2c2c; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
+    .agree { font-weight: 700; margin-left: auto; }
+    .agree.ok { color: var(--ok); } .agree.bad { color: var(--down); }
+    .events { font: 12px var(--mono); color: var(--muted); max-height: 190px; overflow: auto; white-space: pre; margin: 0; }
+    table { width: 100%; border-collapse: collapse; font: 12.5px var(--mono); }
+    td { padding: 2px 6px; position: relative; }
+    td.num { text-align: right; }
+    .bar { position: absolute; top: 2px; bottom: 2px; right: 0; opacity: .16; border-radius: 3px; }
+    .askrow .bar { background: var(--ask); } .bidrow .bar { background: var(--bid); }
+    .askrow .px { color: var(--ask); } .bidrow .px { color: var(--bid); }
+    .spread { text-align: center; color: var(--muted); font: 12px var(--mono); padding: 4px 0; }
+    .tabs button.active { border-color: var(--leader); color: var(--leader); }
+    label { display: block; font-size: 12px; color: var(--muted); margin: 6px 0 3px; }
+    input, select { width: 100%; background: #111215; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; font: inherit; }
+    .row { display: flex; gap: 8px; } .row > div { flex: 1; }
+    pre.out { background: #0b0c0e; border-radius: 10px; padding: 10px; font: 12px var(--mono); white-space: pre-wrap; max-height: 180px; overflow: auto; margin: 10px 0 0; }
+    .trades { max-height: 210px; overflow: auto; }
+    .notice { background: #2a2414; border: 1px solid #5c4b1f; color: #f2d98a; border-radius: 10px; padding: 9px 12px; font-size: 13px; margin-top: 12px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>raft-exchange <span class="pill">live demo</span></h1>
+  <p>A trading engine replicated across 5 nodes with Raft consensus, written from scratch in Java. Kill the leader while orders are flowing: the cluster elects a new one and no acknowledged order is lost.
+    Code, tests and design notes on <a href="https://github.com/DiabolikArms/raft-exchange">GitHub</a>.</p>
+  <div class="notice" id="notice">Free server: if it was asleep, the first load can take up to a minute. Faults heal themselves 45 seconds after the last one, so the next visitor finds a healthy cluster.</div>
+
+  <section class="card grid">
+    <div class="toolbar">
+      <h2 style="margin:0 8px 0 0">Cluster</h2>
+      <button class="danger" id="killLeader">Kill the leader</button>
+      <button id="heal">Heal everything</button>
+      <span class="agree" id="agree">…</span>
+    </div>
+    <div class="nodes" id="nodes"></div>
+    <p style="margin:2px 0 0">Each node keeps its own copy of the order books. <b>fingerprint</b> is a running hash of everything it has applied: nodes at the same applied index must show the same fingerprint.</p>
+  </section>
+
+  <div class="grid two">
+    <section class="card">
+      <div class="toolbar tabs" id="tabs"></div>
+      <div class="row">
+        <div>
+          <h2>Order book <span class="pill" id="servedBy"></span></h2>
+          <table id="asks"></table>
+          <div class="spread" id="spread">-</div>
+          <table id="bids"></table>
+        </div>
+        <div>
+          <h2>Recent trades</h2>
+          <div class="trades"><table id="trades"></table></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Place an order</h2>
+      <div class="row">
+        <div><label for="side">Side</label><select id="side"><option>BUY</option><option>SELL</option></select></div>
+        <div><label for="type">Type</label><select id="type"><option>LIMIT</option><option>MARKET</option></select></div>
+      </div>
+      <div class="row">
+        <div><label for="price">Price</label><input id="price" type="number" step="0.01" /></div>
+        <div><label for="qty">Quantity</label><input id="qty" type="number" min="1" value="3" /></div>
+      </div>
+      <button class="primary" id="send">Send order</button>
+      <button id="flood">Send 30 random orders</button>
+      <pre class="out" id="out">Responses appear here. Each one says which Raft log index the order was committed at.</pre>
+      <h2 style="margin-top:14px">Cluster events</h2>
+      <pre class="events" id="events"></pre>
+    </section>
+  </div>
+</main>
+
+<script>
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const state = { symbol: 'BTC-EUR', instruments: [] };
+  const money = (cents) => (cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  async function api(method, path, body) {
+    const res = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    $('notice').style.display = 'none';
+    let json = null;
+    try { json = await res.json(); } catch (e) { json = null; }
+    return { status: res.status, json };
+  }
+
+  function el(tag, attrs, ...children) {
+    const node = document.createElement(tag);
+    Object.entries(attrs || {}).forEach(([k, v]) => { if (k === 'class') node.className = v; else if (k.startsWith('on')) node.addEventListener(k.slice(2), v); else node.setAttribute(k, v); });
+    children.forEach((c) => node.append(c));
+    return node;
+  }
+
+  function renderCluster(view) {
+    const box = $('nodes');
+    box.replaceChildren();
+    view.nodes.forEach((n) => {
+      const status = !n.alive ? 'DOWN' : n.isolated ? 'ISOLATED' : n.role;
+      const card = el('div', { class: 'node ' + (n.alive ? n.role : 'DOWN') },
+        el('span', { class: 'role ' + status }, status),
+        el('div', { class: 'name' }, 'Node ' + n.id),
+        stat('term', n.term), stat('log', n.logLength), stat('committed', n.commitIndex),
+        stat('applied', n.lastApplied), stat('fingerprint', n.fingerprint.slice(-6)));
+      const actions = el('div');
+      if (n.alive) {
+        actions.append(el('button', { onclick: () => fault('/api/nodes/' + n.id + '/crash') }, 'Crash'));
+        if (!n.isolated) actions.append(el('button', { onclick: () => fault('/api/nodes/' + n.id + '/isolate') }, 'Isolate'));
+      } else {
+        actions.append(el('button', { onclick: () => fault('/api/nodes/' + n.id + '/restart') }, 'Restart'));
+      }
+      card.append(actions);
+      box.append(card);
+    });
+    $('agree').className = 'agree ' + (view.replicasAgree ? 'ok' : 'bad');
+    $('agree').textContent = view.replicasAgree ? '✓ replicas agree' : '✗ replicas diverged';
+    $('events').textContent = view.events.join('\n');
+  }
+
+  function stat(label, value) {
+    const s = el('div', { class: 'stat' }, label + ' ');
+    s.append(el('b', {}, String(value)));
+    return s;
+  }
+
+  function renderBook(data) {
+    const book = data.book;
+    $('servedBy').textContent = 'read from node ' + data.servedByNode + ' at index ' + book.appliedIndex;
+    const max = Math.max(1, ...book.bids.map((l) => l.quantity), ...book.asks.map((l) => l.quantity));
+    const row = (l, cls) => {
+      const tr = el('tr', { class: cls });
+      const bar = el('div', { class: 'bar' }); bar.style.width = (100 * l.quantity / max) + '%';
+      const qty = el('td', { class: 'num' }, String(l.quantity)); qty.append(bar);
+      tr.append(el('td', { class: 'px' }, money(l.price)), qty, el('td', { class: 'num' }, l.orders + ' ord'));
+      return tr;
+    };
+    $('asks').replaceChildren(...book.asks.slice().reverse().map((l) => row(l, 'askrow')));
+    $('bids').replaceChildren(...book.bids.map((l) => row(l, 'bidrow')));
+    const bid = book.bids[0], ask = book.asks[0];
+    $('spread').textContent = bid && ask ? 'spread ' + money(ask.price - bid.price) : 'no spread';
+    if (!$('price').value && bid) $('price').value = (bid.price / 100).toFixed(2);
+    $('trades').replaceChildren(...data.trades.slice(0, 30).map((t) => el('tr', { class: t.takerSide === 'BUY' ? 'bidrow' : 'askrow' },
+      el('td', { class: 'px' }, money(t.price)), el('td', { class: 'num' }, String(t.quantity)),
+      el('td', { class: 'num' }, '#' + t.logIndex))));
+  }
+
+  async function fault(path) {
+    const r = await api('POST', path);
+    if (r.json) renderCluster(r.json);
+  }
+
+  async function sendOrder(order) {
+    const r = await api('POST', '/api/orders', order);
+    return r;
+  }
+
+  function show(r) {
+    $('out').textContent = 'HTTP ' + r.status + '\n' + JSON.stringify(r.json, null, 2);
+  }
+
+  async function pollCluster() {
+    try { const r = await api('GET', '/api/cluster'); if (r.json) renderCluster(r.json); } catch (e) { /* keep polling */ }
+    setTimeout(pollCluster, 400);
+  }
+
+  async function pollBook() {
+    try { const r = await api('GET', '/api/book/' + state.symbol); if (r.json && r.json.book) renderBook(r.json); } catch (e) { /* keep polling */ }
+    setTimeout(pollBook, 700);
+  }
+
+  async function init() {
+    const r = await api('GET', '/api/instruments');
+    state.instruments = r.json || [];
+    $('tabs').replaceChildren(...state.instruments.map((i) => el('button', {
+      class: i.symbol === state.symbol ? 'active' : '',
+      onclick: (ev) => { state.symbol = i.symbol; $('price').value = ''; document.querySelectorAll('#tabs button').forEach((b) => b.classList.remove('active')); ev.target.classList.add('active'); }
+    }, i.symbol)));
+    pollCluster();
+    pollBook();
+  }
+
+  $('killLeader').onclick = () => fault('/api/cluster/crash-leader');
+  $('heal').onclick = () => fault('/api/cluster/heal');
+
+  $('send').onclick = async () => {
+    const type = $('type').value;
+    const order = { symbol: state.symbol, trader: 'you', side: $('side').value, type,
+      price: type === 'LIMIT' ? Math.round(parseFloat($('price').value) * 100) : null, quantity: parseInt($('qty').value, 10) };
+    $('out').textContent = 'Sending… (if there is no leader right now, the client waits and retries)';
+    show(await sendOrder(order));
+  };
+
+  $('flood').onclick = async () => {
+    const inst = state.instruments.find((i) => i.symbol === state.symbol);
+    $('flood').disabled = true;
+    let ok = 0, failed = 0;
+    for (let i = 0; i < 30; i++) {
+      const side = Math.random() < 0.5 ? 'BUY' : 'SELL';
+      const drift = (Math.random() - 0.5) * 0.006 * inst.referencePrice;
+      const r = await sendOrder({ symbol: inst.symbol, trader: 'bot', side, type: Math.random() < 0.1 ? 'MARKET' : 'LIMIT',
+        price: Math.round(inst.referencePrice + drift), quantity: 1 + Math.floor(Math.random() * 6) });
+      if (r.status === 201 || r.status === 409) ok++; else failed++;
+      $('out').textContent = 'Sent ' + (i + 1) + '/30 · committed ' + ok + (failed ? ' · failed ' + failed : '');
+    }
+    $('flood').disabled = false;
+  };
+
+  init();
+</script>
+</body>
+</html>
